@@ -1,0 +1,19 @@
+{
+  "name": "faceapi-node-sqlite",
+  "version": "1.0.0",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": "18.x"
+  },
+  "dependencies": {
+    "@tensorflow/tfjs-node": "^4.16.0",
+    "body-parser": "^1.20.2",
+    "canvas": "^2.11.2",
+    "express": "^4.19.2",
+    "face-api.js": "^0.22.2",
+    "sqlite3": "^5.1.7"
+  }
+}

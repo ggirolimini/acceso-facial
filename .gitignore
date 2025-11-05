@@ -1,0 +1,5 @@
+node_modules/
+faces.db
+*.log
+.DS_Store
+static/fotos/

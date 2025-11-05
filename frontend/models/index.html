@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>Detección Facial</title>
+ 
+  <script src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
+  <style>
+    body {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      margin-top: 20px;
+      font-family: Arial, sans-serif;
+    }
+    #video, #overlay {
+      position: absolute;
+      top: 60px;
+      left: 50%;
+      transform: translateX(-50%);
+    }
+  </style>
+</head>
+<body>
+  <h1>Prueba de Detección Facial</h1>
+  <video id="video" width="720" height="560" autoplay muted></video>
+  <canvas id="overlay" width="720" height="560"></canvas>
+
+  <script>
+    const video = document.getElementById('video')
+    const canvas = document.getElementById('overlay')
+    const context = canvas.getContext('2d')
+
+    // Cargar modelos desde carpeta /models
+    Promise.all([
+      faceapi.nets.tinyFaceDetector.loadFromUri('/models')
+    ]).then(startVideo)
+
+    function startVideo() {
+      navigator.mediaDevices.getUserMedia({ video: {} })
+        .then(stream => video.srcObject = stream)
+        .catch(err => console.error("Error cámara:", err))
+    }
+
+    video.addEventListener('play', () => {
+      const displaySize = { width: video.width, height: video.height }
+      faceapi.matchDimensions(canvas, displaySize)
+
+      setInterval(async () => {
+        const detections = await faceapi.detectAllFaces(video, new faceapi.TinyFaceDetectorOptions())
+        const resizedDetections = faceapi.resizeResults(detections, displaySize)
+
+        // limpiar canvas
+        context.clearRect(0, 0, canvas.width, canvas.height)
+
+        // dibujar rectángulos rojos
+        resizedDetections.forEach(det => {
+          const box = det.box
+          context.beginPath()
+          context.rect(box.x, box.y, box.width, box.height)
+          context.lineWidth = 3
+          context.strokeStyle = 'red'
+          context.stroke()
+        })
+      }, 100)
+    })
+  </script>
+</body>
+</html>
