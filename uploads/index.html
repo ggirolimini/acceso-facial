@@ -1,0 +1,1999 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Alerta Vial - App Colaborativa</title>
+    
+    <!-- PWA Meta Tags para Android Auto / CarPlay -->
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Alerta Vial">
+    <meta name="theme-color" content="#1a1a1a">
+    <link rel="manifest" href="manifest.json">
+    <link rel="apple-touch-icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='0.9em' font-size='90'>🚗</text></svg>">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.css" />
+    <script src="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.js"></script>
+    
+    <!-- Firebase -->
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-database-compat.js"></script>
+    
+    <style>
+        body { margin: 0; padding: 0; overflow: hidden; transition: background-color 0.3s; }
+        body.dark-mode { background: #1a1a1a; }
+        #map { height: 100vh; width: 100vw; }
+        .dark-mode #map { filter: brightness(0.6) invert(1) contrast(3) hue-rotate(200deg) saturate(0.3) brightness(0.7); }
+        .alert-marker {
+            width: 40px;
+            height: 40px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 20px;
+            border: 3px solid white;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+        }
+        .user-marker {
+            width: 16px;
+            height: 16px;
+            background: #3b82f6;
+            border: 3px solid white;
+            border-radius: 50%;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.3);
+        }
+        .pulse {
+            animation: pulse 2s infinite;
+        }
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+        @keyframes slideUp {
+            from { transform: translateY(100%); }
+            to { transform: translateY(0); }
+        }
+        .slide-up {
+            animation: slideUp 0.3s ease-out;
+        }
+        .loading-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background: rgba(0,0,0,0.8);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 9999;
+        }
+        .leaflet-routing-container { display: none; }
+    </style>
+</head>
+<body class="bg-gray-900">
+    <!-- Loading -->
+    <div id="loading" class="loading-overlay">
+        <div class="text-white text-center">
+            <div class="text-4xl mb-4">🚗</div>
+            <div class="text-xl">Cargando Alerta Vial...</div>
+            <div class="text-sm mt-2">Conectando con Firebase</div>
+        </div>
+    </div>
+
+    <div id="map"></div>
+    
+    <!-- Notificaciones -->
+    <div id="notifications" class="absolute top-4 left-4 right-4 z-[1000] space-y-2"></div>
+    
+    <!-- Header -->
+    <div class="absolute top-4 left-1/2 transform -translate-x-1/2 z-[999] bg-black bg-opacity-75 px-4 py-2 rounded-full flex items-center gap-2">
+        <h1 class="text-white font-bold text-lg">🚗 Alerta Vial</h1>
+        <button id="voice-toggle" class="text-white text-xl" title="Alertas por voz">🔊</button>
+        <button id="voice-command-toggle" class="text-white text-xl" title="Comandos de voz">🎤</button>
+        <button id="dark-mode-toggle" class="text-white text-xl" title="Modo nocturno">🌙</button>
+    </div>
+    
+    <!-- Indicador de comandos de voz activos -->
+    <div id="voice-command-indicator" class="hidden absolute top-20 left-1/2 transform -translate-x-1/2 z-[999] bg-red-500 text-white px-4 py-2 rounded-full text-sm font-semibold animate-pulse">
+        🎤 Escuchando... Di "marcar control/radar/accidente"
+    </div>
+    
+    <!-- Filtros -->
+    <div class="absolute top-20 left-4 z-[999] bg-black bg-opacity-75 px-3 py-2 rounded-lg flex gap-2">
+        <button class="filter-btn active" data-type="all">Todas</button>
+        <button class="filter-btn" data-type="control">🚓</button>
+        <button class="filter-btn" data-type="radar">📷</button>
+        <button class="filter-btn" data-type="accidente">⚠️</button>
+    </div>
+    
+    <!-- Contador de alertas -->
+    <div id="alert-counter" class="absolute top-20 right-4 z-[999] bg-black bg-opacity-75 text-white px-3 py-2 rounded-full text-sm font-semibold">
+        0 alertas activas
+    </div>
+    
+    <!-- Indicador de dirección -->
+    <div id="direction-indicator" class="absolute top-36 right-4 z-[999] bg-blue-500 bg-opacity-75 text-white px-3 py-2 rounded-full text-xs font-semibold">
+        🧭 Detectando...
+    </div>
+    
+    <!-- Lista de alertas cercanas -->
+    <div id="alerts-list" class="absolute bottom-24 left-4 right-4 z-[998] max-h-48 overflow-y-auto space-y-2"></div>
+    
+    <!-- Botón agregar alerta -->
+    <button id="add-alert-btn" class="absolute bottom-6 left-1/2 transform -translate-x-1/2 z-[999] bg-gradient-to-r from-blue-500 to-purple-600 text-white px-6 py-4 rounded-full shadow-2xl flex items-center gap-2 hover:scale-105 transition font-bold text-lg">
+        📍 Agregar Alerta
+    </button>
+    
+    <!-- Botón planificar ruta -->
+    <button id="plan-route-btn" class="absolute bottom-24 left-1/2 transform -translate-x-1/2 z-[999] bg-gradient-to-r from-green-500 to-teal-600 text-white px-6 py-3 rounded-full shadow-2xl flex items-center gap-2 hover:scale-105 transition font-bold">
+        🗺️ Planificar Ruta
+    </button>
+    
+    <!-- Menú de agregar alerta -->
+    <div id="add-menu" class="hidden absolute bottom-0 left-0 right-0 z-[1000] bg-white rounded-t-3xl shadow-2xl p-6 slide-up max-h-[80vh] overflow-y-auto">
+        <div class="flex justify-between items-center mb-4">
+            <h2 class="text-xl font-bold text-gray-900">Agregar Alerta</h2>
+            <button id="close-menu-btn" class="text-gray-500 hover:text-gray-700 text-2xl">✕</button>
+        </div>
+        
+        <div id="location-mode" class="mb-4">
+            <div class="text-sm text-gray-600 mb-2">Ubicación:</div>
+            <div class="flex gap-2">
+                <button id="use-my-location" class="flex-1 bg-blue-500 text-white px-4 py-2 rounded-lg font-semibold">📍 Mi ubicación</button>
+                <button id="tap-on-map" class="flex-1 bg-purple-500 text-white px-4 py-2 rounded-lg font-semibold">🗺️ Tocar mapa</button>
+            </div>
+        </div>
+        
+        <div class="grid grid-cols-3 gap-4 mb-4">
+            <button class="alert-type-btn bg-blue-500 text-white p-4 rounded-xl flex flex-col items-center gap-2 hover:opacity-90 transition shadow-lg" data-type="control">
+                <span class="text-3xl">🚓</span>
+                <span class="text-sm font-semibold text-center">Control Policial</span>
+            </button>
+            <button class="alert-type-btn bg-red-500 text-white p-4 rounded-xl flex flex-col items-center gap-2 hover:opacity-90 transition shadow-lg" data-type="radar">
+                <span class="text-3xl">📷</span>
+                <span class="text-sm font-semibold text-center">Radar</span>
+            </button>
+            <button class="alert-type-btn bg-yellow-500 text-white p-4 rounded-xl flex flex-col items-center gap-2 hover:opacity-90 transition shadow-lg" data-type="accidente">
+                <span class="text-3xl">⚠️</span>
+                <span class="text-sm font-semibold text-center">Accidente</span>
+            </button>
+        </div>
+        
+        <div class="mb-4">
+            <label class="text-sm text-gray-600 mb-2 block">Comentario opcional:</label>
+            <textarea id="alert-comment" class="w-full border border-gray-300 rounded-lg p-2 text-sm" rows="2" placeholder="Ej: Están revisando documentos..."></textarea>
+        </div>
+        
+        <p class="text-xs text-gray-500 text-center">Tu ubicación será marcada en el mapa</p>
+    </div>
+
+    <!-- Modal de ruta alternativa -->
+    <div id="route-modal" class="hidden fixed inset-0 z-[1001] bg-black bg-opacity-75 flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl p-6 max-w-md w-full max-h-[90vh] overflow-y-auto">
+            <h3 class="text-xl font-bold mb-4">🗺️ Planificar Ruta</h3>
+            
+            <div class="space-y-4">
+                <div>
+                    <label class="text-sm font-semibold text-gray-700 mb-2 block">Desde:</label>
+                    <div class="space-y-2">
+                        <button id="use-current-location" class="w-full bg-blue-500 text-white px-4 py-2 rounded-lg font-semibold hover:bg-blue-600 flex items-center justify-center gap-2">
+                            📍 Tu ubicación actual
+                        </button>
+                        <div class="relative">
+                            <input id="route-from" type="text" placeholder="Escribe dirección de origen..." class="w-full border border-gray-300 rounded-lg p-2 text-sm" autocomplete="off">
+                            <div id="from-suggestions" class="hidden absolute z-10 w-full bg-white border border-gray-300 rounded-lg mt-1 max-h-48 overflow-y-auto shadow-lg"></div>
+                        </div>
+                    </div>
+                </div>
+                
+                <div>
+                    <label class="text-sm font-semibold text-gray-700 mb-2 block">Hasta:</label>
+                    <div class="relative">
+                        <input id="route-to" type="text" placeholder="Escribe dirección de destino..." class="w-full border border-gray-300 rounded-lg p-2 text-sm" autocomplete="off">
+                        <div id="to-suggestions" class="hidden absolute z-10 w-full bg-white border border-gray-300 rounded-lg mt-1 max-h-48 overflow-y-auto shadow-lg"></div>
+                    </div>
+                </div>
+                
+                <div id="route-summary" class="hidden bg-gray-50 rounded-lg p-4">
+                    <h4 class="font-bold text-gray-900 mb-2">📊 Resumen de la ruta:</h4>
+                    <div id="route-info" class="text-sm text-gray-700 space-y-2"></div>
+                    <div id="alerts-in-route" class="mt-3"></div>
+                </div>
+                
+                <div id="alternative-routes" class="hidden space-y-2"></div>
+                
+                <div class="flex gap-2 mt-4">
+                    <button id="calculate-route-btn" class="flex-1 bg-green-500 text-white px-4 py-2 rounded-lg font-semibold hover:bg-green-600">Calcular ruta</button>
+                    <button id="close-route-modal" class="flex-1 bg-gray-300 text-gray-700 px-4 py-2 rounded-lg font-semibold hover:bg-gray-400">Cerrar</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // IMPORTANTE: Reemplaza esta configuración con la tuya de Firebase Console
+        // Estas son credenciales de demostración que NO funcionarán
+const firebaseConfig = {
+  apiKey: "AIzaSyCD1wbrt0dmNPWZCGjxATkm1BGuBxArmyw",
+  authDomain: "alerta-vial-ff316.firebaseapp.com",
+  databaseURL: "https://alerta-vial-ff316-default-rtdb.firebaseio.com",
+  projectId: "alerta-vial-ff316",
+  storageBucket: "alerta-vial-ff316.firebasestorage.app",
+  messagingSenderId: "22645213759",
+  appId: "1:22645213759:web:626d5d1b021d37737b068a"
+};
+
+        let database;
+        let alertsRef;
+
+        try {
+            firebase.initializeApp(firebaseConfig);
+            database = firebase.database();
+            alertsRef = database.ref('alerts');
+            console.log('Firebase inicializado correctamente');
+        } catch (error) {
+            console.error('Error inicializando Firebase:', error);
+        }
+
+        const ALERT_TYPES = {
+            control: { emoji: '🚓', label: 'Control Policial', color: '#3b82f6' },
+            radar: { emoji: '📷', label: 'Radar', color: '#ef4444' },
+            accidente: { emoji: '⚠️', label: 'Accidente', color: '#eab308' }
+        };
+
+        const NOTIFICATION_DISTANCE = 1000;
+        
+        let map;
+        let userMarker;
+        let userLocation = null;
+        let previousLocation = null;
+        let userHeading = null;
+        let alerts = {};
+        let alertMarkers = {};
+        let notifiedAlerts = new Set();
+        let voiceEnabled = true;
+        let darkMode = false;
+        let activeFilters = ['all'];
+        let addAlertLocation = null;
+        let routeControl = null;
+        let currentRoutes = [];
+        let tapToAddMode = false;
+        let voiceRecognition = null;
+        let listeningForCommand = false;
+        let waitingForConfirmation = false;
+        let currentAlertToConfirm = null;
+        let confirmedAlertsInSession = new Set();
+        let ignoreNextRecognition = false;
+        let lastSpeakTime = 0;
+        let searchTimeout = null;
+        let userCity = 'Córdoba, Argentina'; // Ciudad base del usuario
+
+        // ====== RECONOCIMIENTO DE VOZ ======
+        
+        function initVoiceRecognition() {
+            if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
+                console.log('Reconocimiento de voz no soportado');
+                return;
+            }
+
+            const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+            voiceRecognition = new SpeechRecognition();
+            voiceRecognition.continuous = true;
+            voiceRecognition.interimResults = false;
+            voiceRecognition.lang = 'es-ES';
+
+            voiceRecognition.onresult = function(event) {
+                // Ignorar si acabamos de hablar o si está marcado para ignorar
+                const timeSinceSpeak = Date.now() - lastSpeakTime;
+                if (ignoreNextRecognition || timeSinceSpeak < 1000) {
+                    console.log('Ignorando reconocimiento (acabamos de hablar)');
+                    return;
+                }
+                
+                const last = event.results.length - 1;
+                const command = event.results[last][0].transcript.toLowerCase().trim();
+                const confidence = event.results[last][0].confidence;
+                
+                // Ignorar comandos con baja confianza
+                if (confidence < 0.5) {
+                    console.log('Confianza baja, ignorando:', confidence);
+                    return;
+                }
+                
+                console.log('Comando escuchado:', command, 'Confianza:', confidence);
+                processVoiceCommand(command);
+            };
+
+            voiceRecognition.onerror = function(event) {
+                console.error('Error en reconocimiento de voz:', event.error);
+                
+                // Si hay error, reiniciar
+                if (listeningForCommand && event.error !== 'aborted') {
+                    console.log('Reintentando reconocimiento por error:', event.error);
+                    setTimeout(() => {
+                        if (listeningForCommand) {
+                            try {
+                                voiceRecognition.start();
+                            } catch (e) {
+                                console.error('Error al reiniciar:', e);
+                            }
+                        }
+                    }, 1000);
+                }
+            };
+
+            voiceRecognition.onend = function() {
+                console.log('=== RECONOCIMIENTO TERMINÓ ===');
+                console.log('listeningForCommand:', listeningForCommand);
+                console.log('document.hidden:', document.hidden);
+                
+                // Solo reiniciar si:
+                // 1. Queremos seguir escuchando (verificar INMEDIATAMENTE)
+                // 2. La pantalla NO está bloqueada
+                // 3. Verificar nuevamente después del delay por si cambió
+                if (listeningForCommand && !document.hidden) {
+                    console.log('Intentando reiniciar reconocimiento...');
+                    setTimeout(() => {
+                        // CRÍTICO: Verificar NUEVAMENTE el estado antes de reiniciar
+                        if (listeningForCommand && !document.hidden) {
+                            try {
+                                voiceRecognition.start();
+                                console.log('✅ Reconocimiento reiniciado automáticamente');
+                            } catch (e) {
+                                console.error('❌ Error al reiniciar automáticamente:', e);
+                            }
+                        } else {
+                            console.log('Estado cambió durante el delay - NO reiniciando');
+                        }
+                    }, 500);
+                } else {
+                    console.log('No reiniciando - Listening:', listeningForCommand, 'Hidden:', document.hidden);
+                }
+            };
+        }
+
+        function startVoiceCommands() {
+            if (!voiceRecognition) {
+                speak('Reconocimiento de voz no disponible en este navegador');
+                return;
+            }
+
+            listeningForCommand = true;
+            ignoreNextRecognition = true;
+            
+            // Activar Wake Lock para mantener pantalla encendida
+            requestWakeLock();
+            
+            try {
+                voiceRecognition.start();
+                console.log('Reconocimiento iniciado');
+                document.getElementById('voice-command-indicator').classList.remove('hidden');
+                
+                // Hablar después de un delay
+                setTimeout(() => {
+                    speak('Comandos de voz activados');
+                    setTimeout(() => {
+                        ignoreNextRecognition = false;
+                    }, 2000);
+                }, 300);
+                
+            } catch (error) {
+                console.error('Error al iniciar voz:', error);
+                // Si ya está corriendo, solo actualizar el estado
+                if (error.message && error.message.includes('already started')) {
+                    console.log('Reconocimiento ya estaba activo');
+                    document.getElementById('voice-command-indicator').classList.remove('hidden');
+                }
+            }
+        }
+
+        function stopVoiceCommands() {
+            console.log('=== DETENIENDO COMANDOS DE VOZ ===');
+            
+            // CRÍTICO: Actualizar estado ANTES de detener para evitar que onend reinicie
+            listeningForCommand = false;
+            waitingForConfirmation = false;
+            currentAlertToConfirm = null;
+            ignoreNextRecognition = false;
+            
+            console.log('Estado actualizado: listeningForCommand =', listeningForCommand);
+            
+            // Actualizar UI inmediatamente ANTES de detener
+            document.getElementById('voice-command-indicator').classList.add('hidden');
+            document.getElementById('voice-command-toggle').textContent = '🎤';
+            console.log('✓ UI actualizada - Botón cambiado a 🎤');
+            
+            // Liberar Wake Lock
+            releaseWakeLock();
+            
+            // Cancelar cualquier voz que esté hablando ANTES de detener reconocimiento
+            if (window.speechSynthesis) {
+                speechSynthesis.cancel();
+                console.log('✓ Síntesis de voz cancelada');
+            }
+            
+            // Detener reconocimiento AL FINAL (después de actualizar todo)
+            if (voiceRecognition) {
+                try {
+                    voiceRecognition.abort();
+                    console.log('✓ Reconocimiento abortado');
+                } catch (e) {
+                    console.log('Error al abortar:', e);
+                }
+                
+                try {
+                    voiceRecognition.stop();
+                    console.log('✓ Reconocimiento detenido');
+                } catch (e) {
+                    console.log('Error al detener:', e);
+                }
+            }
+            
+            // Hablar DESPUÉS de detener todo y con delay mayor
+            setTimeout(() => {
+                // Asegurar que siga desactivado
+                if (!listeningForCommand) {
+                    const tempVoiceEnabled = voiceEnabled;
+                    voiceEnabled = true; // Forzar para esta confirmación
+                    speak('Comandos de voz desactivados');
+                    console.log('✓ Confirmación por voz enviada');
+                    
+                    // Restaurar estado de voz después
+                    setTimeout(() => {
+                        voiceEnabled = tempVoiceEnabled;
+                    }, 3000);
+                }
+            }, 800);
+        }
+
+        function processVoiceCommand(command) {
+            console.log('Procesando comando:', command);
+            
+            // Normalizar el comando
+            const cmd = command.toLowerCase()
+                .replace(/á/g, 'a').replace(/é/g, 'e').replace(/í/g, 'i')
+                .replace(/ó/g, 'o').replace(/ú/g, 'u');
+            
+            let alertType = null;
+            let shouldCreate = false;
+
+            // Detectar tipo de alerta
+            if (cmd.includes('control') || cmd.includes('policia')) {
+                alertType = 'control';
+                shouldCreate = true;
+            } else if (cmd.includes('radar') || cmd.includes('camara')) {
+                alertType = 'radar';
+                shouldCreate = true;
+            } else if (cmd.includes('accidente') || cmd.includes('choque')) {
+                alertType = 'accidente';
+                shouldCreate = true;
+            }
+
+            // Detectar acción
+            const isMarcar = cmd.includes('marcar') || cmd.includes('agregar') || cmd.includes('hay');
+            
+            if (shouldCreate && isMarcar) {
+                createAlertByVoice(alertType);
+            } else if (cmd.includes('ayuda') || cmd.includes('comandos')) {
+                speak('Puedes decir: marcar control, marcar radar, marcar accidente, activar voz, o desactivar voz');
+            } else if (cmd.includes('activar voz') || cmd.includes('activar comandos')) {
+                startVoiceCommands();
+            } else if (cmd.includes('desactivar voz') || cmd.includes('desactivar comandos')) {
+                stopVoiceCommands();
+            }
+        }
+
+        async function createAlertByVoice(type) {
+            if (!userLocation) {
+                speak('No se pudo obtener tu ubicación');
+                return;
+            }
+
+            if (!alertsRef) {
+                speak('Error de conexión');
+                return;
+            }
+
+            const typeName = ALERT_TYPES[type].label;
+            speak(`Marcando ${typeName} en tu ubicación actual`);
+
+            const newAlert = {
+                type,
+                lat: userLocation.lat,
+                lng: userLocation.lng,
+                timestamp: Date.now(),
+                confirmations: 1,
+                comment: 'Creado por voz'
+            };
+
+            try {
+                await alertsRef.push(newAlert);
+                speak(`${typeName} marcado correctamente`);
+                
+                if (navigator.vibrate) {
+                    navigator.vibrate([100, 50, 100]);
+                }
+            } catch (error) {
+                console.error('Error guardando alerta:', error);
+                speak('Error al guardar la alerta');
+            }
+        }
+
+        // ====== FUNCIONES GLOBALES (DEBEN ESTAR ANTES DE USARSE) ======
+        
+        window.confirmAlert = async function(alertId) {
+            const alert = alerts[alertId];
+            if (!alert || !alertsRef) return;
+
+            try {
+                await alertsRef.child(alertId).update({
+                    confirmations: alert.confirmations + 1,
+                    timestamp: Date.now()
+                });
+            } catch (error) {
+                console.error('Error confirmando alerta:', error);
+            }
+        };
+
+        window.removeAlert = async function(alertId) {
+            if (!alertsRef) return;
+
+            try {
+                await alertsRef.child(alertId).remove();
+            } catch (error) {
+                console.error('Error eliminando alerta:', error);
+            }
+        };
+
+        window.showAlternativeRoute = function(alertLat, alertLng) {
+            if (!userLocation) {
+                alert('No se pudo obtener tu ubicación');
+                return;
+            }
+
+            const bearing = calculateBearing(userLocation.lat, userLocation.lng, alertLat, alertLng);
+            
+            const destLat = alertLat + (2000 / 111000) * Math.cos(bearing * Math.PI / 180);
+            const destLng = alertLng + (2000 / 111000) * Math.sin(bearing * Math.PI / 180);
+
+            clearRoutes();
+
+            routeControl = L.Routing.control({
+                waypoints: [
+                    L.latLng(userLocation.lat, userLocation.lng),
+                    L.latLng(destLat, destLng)
+                ],
+                routeWhileDragging: false,
+                show: false,
+                addWaypoints: false,
+                lineOptions: {
+                    styles: [{color: '#6FA1EC', weight: 4}]
+                }
+            }).addTo(map);
+
+            speak('Ruta alternativa calculada');
+        };
+
+        function clearRoutes() {
+            if (routeControl) {
+                map.removeControl(routeControl);
+                routeControl = null;
+            }
+            currentRoutes.forEach(route => {
+                if (route.layer) {
+                    map.removeLayer(route.layer);
+                }
+            });
+            currentRoutes = [];
+        }
+
+        async function searchAddress(query, targetElement) {
+            if (query.length < 3) {
+                document.getElementById(targetElement).classList.add('hidden');
+                return;
+            }
+
+            // Priorizar búsqueda en la ciudad del usuario
+            const searchQuery = query.includes(',') ? query : `${query}, ${userCity}`;
+            
+            try {
+                const response = await fetch(
+                    `https://nominatim.openstreetmap.org/search?` +
+                    `format=json&` +
+                    `q=${encodeURIComponent(searchQuery)}&` +
+                    `limit=8&` +
+                    `countrycodes=ar&` +
+                    `addressdetails=1`
+                );
+                const results = await response.json();
+                
+                if (results && results.length > 0) {
+                    displaySuggestions(results, targetElement);
+                } else {
+                    document.getElementById(targetElement).classList.add('hidden');
+                }
+            } catch (error) {
+                console.error('Error buscando dirección:', error);
+            }
+        }
+
+        function displaySuggestions(results, targetElement) {
+            const suggestionsDiv = document.getElementById(targetElement);
+            
+            const html = results.map(result => {
+                // Formatear dirección de forma más limpia
+                let displayName = result.display_name;
+                
+                // Si tiene dirección estructurada, formatear mejor
+                if (result.address) {
+                    const parts = [];
+                    if (result.address.road) parts.push(result.address.road);
+                    if (result.address.house_number) parts[0] = `${result.address.road} ${result.address.house_number}`;
+                    if (result.address.suburb) parts.push(result.address.suburb);
+                    if (result.address.city) parts.push(result.address.city);
+                    displayName = parts.join(', ');
+                }
+                
+                return `
+                    <div class="suggestion-item px-3 py-2 hover:bg-blue-50 cursor-pointer border-b border-gray-100 last:border-0" 
+                         data-lat="${result.lat}" 
+                         data-lng="${result.lon}" 
+                         data-display="${result.display_name}">
+                        <div class="font-semibold text-sm text-gray-800">${displayName}</div>
+                        ${result.address && result.address.city ? `<div class="text-xs text-gray-500">${result.address.city}</div>` : ''}
+                    </div>
+                `;
+            }).join('');
+            
+            suggestionsDiv.innerHTML = html;
+            suggestionsDiv.classList.remove('hidden');
+            
+            // Agregar event listeners a cada sugerencia
+            suggestionsDiv.querySelectorAll('.suggestion-item').forEach(item => {
+                item.addEventListener('click', function() {
+                    const inputId = targetElement === 'from-suggestions' ? 'route-from' : 'route-to';
+                    const input = document.getElementById(inputId);
+                    input.value = this.dataset.display;
+                    input.dataset.lat = this.dataset.lat;
+                    input.dataset.lng = this.dataset.lng;
+                    suggestionsDiv.classList.add('hidden');
+                });
+            });
+        }
+
+        async function geocodeAddress(address) {
+            // Priorizar búsqueda en la ciudad del usuario
+            const searchQuery = address.includes(',') ? address : `${address}, ${userCity}`;
+            
+            try {
+                const response = await fetch(
+                    `https://nominatim.openstreetmap.org/search?` +
+                    `format=json&` +
+                    `q=${encodeURIComponent(searchQuery)}&` +
+                    `limit=1&` +
+                    `countrycodes=ar`
+                );
+                const data = await response.json();
+                if (data && data.length > 0) {
+                    return {
+                        lat: parseFloat(data[0].lat),
+                        lng: parseFloat(data[0].lon),
+                        display_name: data[0].display_name
+                    };
+                }
+                return null;
+            } catch (error) {
+                console.error('Error geocoding:', error);
+                return null;
+            }
+        }
+
+        function getAlertsInRoute(routeCoordinates) {
+            const alertsInRoute = [];
+            const routeThreshold = 200; // metros de margen
+
+            Object.values(alerts).forEach(alert => {
+                let minDistance = Infinity;
+                
+                routeCoordinates.forEach(coord => {
+                    const distance = calculateDistance(coord.lat, coord.lng, alert.lat, alert.lng);
+                    if (distance < minDistance) {
+                        minDistance = distance;
+                    }
+                });
+
+                if (minDistance <= routeThreshold) {
+                    alertsInRoute.push({
+                        ...alert,
+                        distanceToRoute: minDistance
+                    });
+                }
+            });
+
+            return alertsInRoute;
+        }
+
+        async function calculateRoute(fromLocation, toAddress) {
+            const toLocation = await geocodeAddress(toAddress);
+            
+            if (!toLocation) {
+                alert('No se pudo encontrar la dirección de destino');
+                return;
+            }
+
+            clearRoutes();
+
+            // Calcular ruta principal
+            const mainRoute = L.Routing.control({
+                waypoints: [
+                    L.latLng(fromLocation.lat, fromLocation.lng),
+                    L.latLng(toLocation.lat, toLocation.lng)
+                ],
+                routeWhileDragging: false,
+                show: false,
+                addWaypoints: false,
+                lineOptions: {
+                    styles: [{color: '#3B82F6', weight: 6, opacity: 0.8}]
+                },
+                createMarker: function() { return null; }
+            });
+
+            mainRoute.on('routesfound', function(e) {
+                const route = e.routes[0];
+                const routeCoords = route.coordinates.map(c => ({lat: c.lat, lng: c.lng}));
+                const alertsInRoute = getAlertsInRoute(routeCoords);
+                
+                currentRoutes.push({
+                    layer: mainRoute,
+                    alerts: alertsInRoute,
+                    distance: route.summary.totalDistance,
+                    time: route.summary.totalTime,
+                    isMain: true
+                });
+
+                displayRouteSummary(route, alertsInRoute, toLocation.display_name);
+                
+                // Si hay alertas, calcular rutas alternativas
+                if (alertsInRoute.length > 0) {
+                    calculateAlternativeRoutes(fromLocation, toLocation, routeCoords);
+                }
+            });
+
+            mainRoute.addTo(map);
+            routeControl = mainRoute;
+        }
+
+        function calculateAlternativeRoutes(from, to, mainRouteCoords) {
+            // Calcular puntos intermedios para evitar alertas
+            const midLat = (from.lat + to.lat) / 2;
+            const midLng = (from.lng + to.lng) / 2;
+            
+            const offsets = [
+                {lat: 0.01, lng: 0.01},
+                {lat: -0.01, lng: -0.01},
+                {lat: 0.01, lng: -0.01}
+            ];
+
+            offsets.forEach((offset, index) => {
+                const viaPoint = L.latLng(midLat + offset.lat, midLng + offset.lng);
+                
+                const altRoute = L.Routing.control({
+                    waypoints: [
+                        L.latLng(from.lat, from.lng),
+                        viaPoint,
+                        L.latLng(to.lat, to.lng)
+                    ],
+                    routeWhileDragging: false,
+                    show: false,
+                    addWaypoints: false,
+                    lineOptions: {
+                        styles: [{
+                            color: ['#10B981', '#F59E0B', '#8B5CF6'][index],
+                            weight: 4,
+                            opacity: 0.6,
+                            dashArray: '10, 10'
+                        }]
+                    },
+                    createMarker: function() { return null; }
+                });
+
+                altRoute.on('routesfound', function(e) {
+                    const route = e.routes[0];
+                    const routeCoords = route.coordinates.map(c => ({lat: c.lat, lng: c.lng}));
+                    const alertsInRoute = getAlertsInRoute(routeCoords);
+                    
+                    currentRoutes.push({
+                        layer: altRoute,
+                        alerts: alertsInRoute,
+                        distance: route.summary.totalDistance,
+                        time: route.summary.totalTime,
+                        isMain: false,
+                        color: ['Verde', 'Naranja', 'Morado'][index]
+                    });
+
+                    displayAlternativeRoute(route, alertsInRoute, index);
+                });
+
+                altRoute.addTo(map);
+            });
+        }
+
+        function displayRouteSummary(route, alertsInRoute, destination) {
+            const summaryDiv = document.getElementById('route-summary');
+            const infoDiv = document.getElementById('route-info');
+            const alertsDiv = document.getElementById('alerts-in-route');
+            
+            summaryDiv.classList.remove('hidden');
+            
+            const distance = (route.summary.totalDistance / 1000).toFixed(1);
+            const time = Math.round(route.summary.totalTime / 60);
+            
+            infoDiv.innerHTML = `
+                <div class="flex items-center gap-2">
+                    <span class="font-semibold">📍 Destino:</span>
+                    <span class="text-xs">${destination}</span>
+                </div>
+                <div class="flex justify-between">
+                    <span><strong>Distancia:</strong> ${distance} km</span>
+                    <span><strong>Tiempo:</strong> ${time} min</span>
+                </div>
+                <div class="mt-2 p-2 bg-blue-100 rounded">
+                    <span class="font-semibold text-blue-800">━━ Ruta Principal (Azul)</span>
+                </div>
+            `;
+
+            if (alertsInRoute.length > 0) {
+                const alertsHtml = alertsInRoute.map(alert => {
+                    const type = ALERT_TYPES[alert.type];
+                    return `
+                        <div class="flex items-center gap-2 p-2 bg-red-50 rounded">
+                            <span class="text-2xl">${type.emoji}</span>
+                            <div class="flex-1">
+                                <div class="text-xs font-semibold">${type.label}</div>
+                                <div class="text-xs text-gray-600">${getAlertAge(alert.timestamp)} • ${alert.confirmations} confirmaciones</div>
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+                
+                alertsDiv.innerHTML = `
+                    <div class="mt-3 p-3 bg-red-50 rounded-lg border border-red-200">
+                        <div class="font-bold text-red-800 mb-2">⚠️ ${alertsInRoute.length} alerta(s) en tu ruta:</div>
+                        <div class="space-y-2">${alertsHtml}</div>
+                        <div class="mt-2 text-xs text-red-700">💡 Revisa las rutas alternativas abajo</div>
+                    </div>
+                `;
+            } else {
+                alertsDiv.innerHTML = `
+                    <div class="mt-3 p-3 bg-green-50 rounded-lg border border-green-200">
+                        <div class="font-bold text-green-800">✅ No hay alertas en tu ruta</div>
+                        <div class="text-xs text-green-700 mt-1">Ruta despejada!</div>
+                    </div>
+                `;
+            }
+        }
+
+        function displayAlternativeRoute(route, alertsInRoute, index) {
+            const altDiv = document.getElementById('alternative-routes');
+            altDiv.classList.remove('hidden');
+            
+            const distance = (route.summary.totalDistance / 1000).toFixed(1);
+            const time = Math.round(route.summary.totalTime / 60);
+            const colors = ['verde', 'naranja', 'morada'];
+            const colorClasses = ['bg-green-100 border-green-300', 'bg-orange-100 border-orange-300', 'bg-purple-100 border-purple-300'];
+            const lineColors = ['text-green-800', 'text-orange-800', 'text-purple-800'];
+            
+            const alertCount = alertsInRoute.length;
+            const statusIcon = alertCount === 0 ? '✅' : `⚠️ ${alertCount}`;
+            
+            const routeHtml = `
+                <div class="p-3 ${colorClasses[index]} rounded-lg border-2">
+                    <div class="flex justify-between items-center mb-2">
+                        <span class="font-semibold ${lineColors[index]}">- - Ruta ${colors[index]} (${statusIcon})</span>
+                    </div>
+                    <div class="text-sm flex justify-between">
+                        <span><strong>Distancia:</strong> ${distance} km</span>
+                        <span><strong>Tiempo:</strong> ${time} min</span>
+                    </div>
+                    ${alertCount > 0 ? `<div class="text-xs text-red-700 mt-1">${alertCount} alerta(s) en esta ruta</div>` : '<div class="text-xs text-green-700 mt-1">Ruta despejada</div>'}
+                </div>
+            `;
+            
+            altDiv.insertAdjacentHTML('beforeend', routeHtml);
+        }
+
+        window.shareOnWhatsApp = function(alertId) {
+            console.log('shareOnWhatsApp llamada con ID:', alertId);
+            const alert = alerts[alertId];
+            if (!alert) {
+                console.error('Alerta no encontrada:', alertId);
+                alert('No se pudo encontrar la alerta');
+                return;
+            }
+
+            const type = ALERT_TYPES[alert.type];
+            const mapUrl = `https://www.google.com/maps?q=${alert.lat},${alert.lng}`;
+            const appUrl = window.location.origin;
+            
+            let message = `🚗 ALERTA VIAL\n\n`;
+            message += `${type.emoji} ${type.label}\n`;
+            message += `📍 Ver en Google Maps:\n${mapUrl}\n\n`;
+            message += `⏰ Hace ${getAlertAge(alert.timestamp)}\n`;
+            message += `✅ ${alert.confirmations} confirmaciones\n`;
+            
+            if (alert.comment) {
+                message += `💬 ${alert.comment}\n`;
+            }
+            
+            message += `\n🔗 Descargar app:\n${appUrl}`;
+            
+            console.log('Mensaje a compartir:', message);
+            
+            // Usar diferentes métodos según dispositivo
+            const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
+            
+            try {
+                if (isMobile) {
+                    console.log('Dispositivo móvil detectado, usando whatsapp://');
+                    window.location.href = `whatsapp://send?text=${encodeURIComponent(message)}`;
+                } else {
+                    console.log('PC detectado, usando web.whatsapp.com');
+                    const whatsappWindow = window.open(`https://web.whatsapp.com/send?text=${encodeURIComponent(message)}`, '_blank');
+                    if (!whatsappWindow) {
+                        console.error('Popup bloqueado');
+                        alert('Por favor permite popups para compartir en WhatsApp');
+                    }
+                }
+            } catch (error) {
+                console.error('Error al compartir:', error);
+                alert('Error al abrir WhatsApp: ' + error.message);
+            }
+        };
+
+        // ====== FIN FUNCIONES GLOBALES ======
+
+        function initMap() {
+            map = L.map('map', {
+                zoomControl: false
+            }).setView([-31.4135, -64.1811], 13);
+
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '© OpenStreetMap contributors',
+                maxZoom: 19
+            }).addTo(map);
+
+            L.control.zoom({ position: 'bottomright' }).addTo(map);
+            
+            // Click en el mapa para agregar alerta
+            map.on('click', function(e) {
+                if (tapToAddMode) {
+                    addAlertLocation = {
+                        lat: e.latlng.lat,
+                        lng: e.latlng.lng
+                    };
+                    
+                    // Remover marcador temporal anterior si existe
+                    if (window.tempMarker) {
+                        map.removeLayer(window.tempMarker);
+                    }
+                    
+                    // Crear marcador temporal más visible
+                    window.tempMarker = L.marker([e.latlng.lat, e.latlng.lng], {
+                        icon: L.divIcon({
+                            html: '<div style="background: #ef4444; width: 40px; height: 40px; border-radius: 50%; border: 4px solid white; display: flex; align-items: center; justify-content: center; font-size: 24px; box-shadow: 0 4px 12px rgba(0,0,0,0.4); animation: bounce 0.5s;">📍</div>',
+                            iconSize: [40, 40],
+                            iconAnchor: [20, 20]
+                        })
+                    }).addTo(map);
+                    
+                    tapToAddMode = false;
+                    document.getElementById('tap-on-map').classList.remove('bg-purple-700');
+                    document.getElementById('tap-on-map').classList.add('bg-purple-500');
+                    
+                    // Mostrar mensaje de confirmación
+                    const confirmation = document.createElement('div');
+                    confirmation.className = 'fixed top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 z-[9999] bg-green-600 text-white px-6 py-4 rounded-2xl shadow-2xl text-center font-bold text-lg';
+                    confirmation.innerHTML = '✅ Ubicación marcada<br><span class="text-sm font-normal">Ahora selecciona el tipo de alerta</span>';
+                    document.body.appendChild(confirmation);
+                    
+                    setTimeout(() => confirmation.remove(), 2000);
+                    
+                    // Reabrir el menú para seleccionar tipo
+                    setTimeout(() => {
+                        openMenu();
+                    }, 2000);
+                    
+                    speak('Ubicación marcada. Ahora selecciona el tipo de alerta');
+                    
+                    if (navigator.vibrate) {
+                        navigator.vibrate(100);
+                    }
+                }
+            });
+        }
+
+        function calculateDistance(lat1, lng1, lat2, lng2) {
+            const R = 6371e3;
+            const φ1 = lat1 * Math.PI / 180;
+            const φ2 = lat2 * Math.PI / 180;
+            const Δφ = (lat2 - lat1) * Math.PI / 180;
+            const Δλ = (lng2 - lng1) * Math.PI / 180;
+
+            const a = Math.sin(Δφ / 2) * Math.sin(Δφ / 2) +
+                      Math.cos(φ1) * Math.cos(φ2) *
+                      Math.sin(Δλ / 2) * Math.sin(Δλ / 2);
+            const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+
+            return R * c;
+        }
+
+        function calculateBearing(lat1, lng1, lat2, lng2) {
+            const φ1 = lat1 * Math.PI / 180;
+            const φ2 = lat2 * Math.PI / 180;
+            const Δλ = (lng2 - lng1) * Math.PI / 180;
+
+            const y = Math.sin(Δλ) * Math.cos(φ2);
+            const x = Math.cos(φ1) * Math.sin(φ2) -
+                      Math.sin(φ1) * Math.cos(φ2) * Math.cos(Δλ);
+            
+            let bearing = Math.atan2(y, x) * 180 / Math.PI;
+            return (bearing + 360) % 360;
+        }
+
+        function isAlertAhead(alertLat, alertLng) {
+            if (!userLocation || !userHeading) return true;
+
+            const bearingToAlert = calculateBearing(
+                userLocation.lat, userLocation.lng,
+                alertLat, alertLng
+            );
+
+            let diff = Math.abs(bearingToAlert - userHeading);
+            if (diff > 180) diff = 360 - diff;
+
+            return diff <= 90;
+        }
+
+        function getAlertAge(timestamp) {
+            const minutes = Math.floor((Date.now() - timestamp) / 60000);
+            if (minutes < 1) return 'Ahora';
+            if (minutes < 60) return `${minutes}min`;
+            const hours = Math.floor(minutes / 60);
+            return `${hours}h`;
+        }
+
+        function getAlertDateTime(timestamp) {
+            const date = new Date(timestamp);
+            const day = date.getDate().toString().padStart(2, '0');
+            const month = (date.getMonth() + 1).toString().padStart(2, '0');
+            const hours = date.getHours().toString().padStart(2, '0');
+            const minutes = date.getMinutes().toString().padStart(2, '0');
+            return `${day}/${month} ${hours}:${minutes}`;
+        }
+
+        function speak(text) {
+            if (!voiceEnabled || !('speechSynthesis' in window)) return;
+            
+            // Cancelar cualquier voz anterior
+            speechSynthesis.cancel();
+            
+            // Pausar reconocimiento mientras habla
+            if (voiceRecognition && listeningForCommand) {
+                try {
+                    voiceRecognition.stop();
+                    ignoreNextRecognition = true;
+                } catch (e) {}
+            }
+            
+            const utterance = new SpeechSynthesisUtterance(text);
+            utterance.lang = 'es-ES';
+            utterance.rate = 1.0;
+            
+            utterance.onend = function() {
+                lastSpeakTime = Date.now();
+                // Reiniciar reconocimiento después de hablar
+                if (listeningForCommand) {
+                    setTimeout(() => {
+                        ignoreNextRecognition = false;
+                        try {
+                            if (voiceRecognition) voiceRecognition.start();
+                        } catch (e) {}
+                    }, 500);
+                }
+            };
+            
+            speechSynthesis.speak(utterance);
+        }
+
+        function listenToAlerts() {
+            if (!alertsRef) return;
+
+            alertsRef.on('child_added', (snapshot) => {
+                const alert = snapshot.val();
+                alert.id = snapshot.key;
+                alerts[alert.id] = alert;
+                addAlertMarker(alert);
+                updateAlertCounter();
+                updateAlertsList();
+            });
+
+            alertsRef.on('child_changed', (snapshot) => {
+                const alert = snapshot.val();
+                alert.id = snapshot.key;
+                alerts[alert.id] = alert;
+                updateAlertMarker(alert);
+                updateAlertsList();
+            });
+
+            alertsRef.on('child_removed', (snapshot) => {
+                const alertId = snapshot.key;
+                if (alertMarkers[alertId]) {
+                    alertMarkers[alertId].remove();
+                    delete alertMarkers[alertId];
+                }
+                delete alerts[alertId];
+                updateAlertCounter();
+                updateAlertsList();
+            });
+        }
+
+        function shouldShowAlert(alert) {
+            if (activeFilters.includes('all')) return true;
+            return activeFilters.includes(alert.type);
+        }
+
+        function addAlertMarker(alert) {
+            if (!shouldShowAlert(alert)) return;
+
+            const type = ALERT_TYPES[alert.type];
+            const icon = L.divIcon({
+                html: `<div class="alert-marker" style="background-color: ${type.color}">${type.emoji}</div>`,
+                className: '',
+                iconSize: [40, 40],
+                iconAnchor: [20, 20]
+            });
+
+            const marker = L.marker([alert.lat, alert.lng], { icon });
+            
+            const commentHtml = alert.comment ? `<div class="text-xs text-gray-700 mt-2 italic">"${alert.comment}"</div>` : '';
+            
+            marker.bindPopup(`
+                <div class="text-center" style="min-width: 220px;">
+                    <div class="font-bold text-lg">${type.label}</div>
+                    <div class="text-sm text-gray-600 mt-1">${getAlertAge(alert.timestamp)}</div>
+                    <div class="text-xs text-gray-500 mt-1">Última actualización:<br>${getAlertDateTime(alert.timestamp)}</div>
+                    <div class="text-sm text-gray-600 mt-1">${alert.confirmations} confirmaciones</div>
+                    ${commentHtml}
+                    <div class="flex flex-col gap-2 mt-3">
+                        <button data-action="confirm" data-id="${alert.id}" class="btn-confirm bg-green-500 text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-green-600">✅ Sigue ahí</button>
+                        <button data-action="remove" data-id="${alert.id}" class="btn-remove bg-red-500 text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-red-600">❌ Ya no está</button>
+                        <button data-action="route" data-lat="${alert.lat}" data-lng="${alert.lng}" class="btn-route bg-blue-500 text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-blue-600">🗺️ Ruta alternativa</button>
+                        <button data-action="share" data-id="${alert.id}" class="btn-share bg-green-600 text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-green-700">📱 Compartir por WhatsApp</button>
+                    </div>
+                </div>
+            `);
+            
+            // Agregar event listeners cuando se abre el popup
+            marker.on('popupopen', function() {
+                const popup = marker.getPopup().getElement();
+                
+                const confirmBtn = popup.querySelector('.btn-confirm');
+                if (confirmBtn) {
+                    confirmBtn.addEventListener('click', function() {
+                        window.confirmAlert(this.dataset.id);
+                    });
+                }
+                
+                const removeBtn = popup.querySelector('.btn-remove');
+                if (removeBtn) {
+                    removeBtn.addEventListener('click', function() {
+                        window.removeAlert(this.dataset.id);
+                    });
+                }
+                
+                const routeBtn = popup.querySelector('.btn-route');
+                if (routeBtn) {
+                    routeBtn.addEventListener('click', function() {
+                        window.showAlternativeRoute(parseFloat(this.dataset.lat), parseFloat(this.dataset.lng));
+                    });
+                }
+                
+                const shareBtn = popup.querySelector('.btn-share');
+                if (shareBtn) {
+                    shareBtn.addEventListener('click', function() {
+                        window.shareOnWhatsApp(this.dataset.id);
+                    });
+                }
+            });
+            
+            marker.addTo(map);
+            alertMarkers[alert.id] = marker;
+        }
+
+        function updateAlertMarker(alert) {
+            if (alertMarkers[alert.id]) {
+                alertMarkers[alert.id].remove();
+            }
+            addAlertMarker(alert);
+        }
+
+        function updateAllMarkers() {
+            Object.values(alertMarkers).forEach(marker => marker.remove());
+            alertMarkers = {};
+            Object.values(alerts).forEach(alert => addAlertMarker(alert));
+        }
+
+        function updateAlertsList() {
+            if (!userLocation) return;
+
+            const alertsArray = Object.values(alerts).filter(shouldShowAlert);
+            const alertsAhead = alertsArray.filter(alert => 
+                isAlertAhead(alert.lat, alert.lng)
+            );
+
+            const alertsWithDistance = alertsAhead.map(alert => ({
+                ...alert,
+                distance: calculateDistance(userLocation.lat, userLocation.lng, alert.lat, alert.lng),
+                minutesOld: Math.floor((Date.now() - alert.timestamp) / 60000)
+            })).sort((a, b) => a.distance - b.distance).slice(0, 5);
+
+            const listHtml = alertsWithDistance.map(alert => {
+                const type = ALERT_TYPES[alert.type];
+                const isExpiringSoon = alert.minutesOld >= 50;
+                const bgColor = isExpiringSoon ? 'bg-orange-50' : 'bg-white';
+                
+                return `
+                    <div class="${bgColor} bg-opacity-95 backdrop-blur rounded-lg p-3 shadow-lg" data-alert-id="${alert.id}">
+                        <div class="flex items-center gap-3 mb-2">
+                            <div class="text-3xl">${type.emoji}</div>
+                            <div class="flex-1">
+                                <div class="font-semibold text-gray-900">${type.label}</div>
+                                <div class="text-xs text-gray-600">
+                                    ${getAlertAge(alert.timestamp)} • ${alert.confirmations} confirmaciones • ${Math.round(alert.distance)}m
+                                </div>
+                                <div class="text-xs ${isExpiringSoon ? 'text-orange-600 font-semibold' : 'text-gray-500'} mt-1">
+                                    ${isExpiringSoon ? '⚠️ Expira pronto - ' : ''}Actualizado: ${getAlertDateTime(alert.timestamp)}
+                                </div>
+                            </div>
+                        </div>
+                        ${alert.comment ? `<div class="text-xs text-gray-700 italic mb-2">"${alert.comment}"</div>` : ''}
+                        <div class="flex gap-2">
+                            <button data-action="confirm" data-id="${alert.id}" class="list-btn-confirm flex-1 bg-green-500 text-white px-3 py-1 rounded text-xs font-semibold hover:bg-green-600">Sigue ahí</button>
+                            <button data-action="remove" data-id="${alert.id}" class="list-btn-remove flex-1 bg-red-500 text-white px-3 py-1 rounded text-xs font-semibold hover:bg-red-600">Ya no está</button>
+                            <button data-action="route" data-lat="${alert.lat}" data-lng="${alert.lng}" class="list-btn-route bg-blue-500 text-white px-2 py-1 rounded text-xs font-semibold hover:bg-blue-600">🗺️</button>
+                            <button data-action="share" data-id="${alert.id}" class="list-btn-share bg-green-600 text-white px-2 py-1 rounded text-xs font-semibold hover:bg-green-700">📱</button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            document.getElementById('alerts-list').innerHTML = listHtml || '<div class="text-center text-white text-sm bg-black bg-opacity-50 rounded-lg p-3">No hay alertas adelante</div>';
+            
+            // Agregar event listeners a los botones de la lista
+            document.querySelectorAll('.list-btn-confirm').forEach(btn => {
+                btn.addEventListener('click', function() {
+                    window.confirmAlert(this.dataset.id);
+                });
+            });
+            
+            document.querySelectorAll('.list-btn-remove').forEach(btn => {
+                btn.addEventListener('click', function() {
+                    window.removeAlert(this.dataset.id);
+                });
+            });
+            
+            document.querySelectorAll('.list-btn-route').forEach(btn => {
+                btn.addEventListener('click', function() {
+                    window.showAlternativeRoute(parseFloat(this.dataset.lat), parseFloat(this.dataset.lng));
+                });
+            });
+            
+            document.querySelectorAll('.list-btn-share').forEach(btn => {
+                btn.addEventListener('click', function() {
+                    window.shareOnWhatsApp(this.dataset.id);
+                });
+            });
+        }
+
+        function updateAlertCounter() {
+            const count = Object.values(alerts).filter(shouldShowAlert).length;
+            document.getElementById('alert-counter').textContent = `${count} alertas activas`;
+        }
+
+        function checkNearbyAlerts() {
+            if (!userLocation) return;
+
+            Object.values(alerts).forEach(alert => {
+                if (!shouldShowAlert(alert)) return;
+                if (!isAlertAhead(alert.lat, alert.lng)) return;
+
+                const distance = calculateDistance(
+                    userLocation.lat, userLocation.lng,
+                    alert.lat, alert.lng
+                );
+
+                // Notificación a 1km
+                if (distance <= NOTIFICATION_DISTANCE && !notifiedAlerts.has(alert.id)) {
+                    notifiedAlerts.add(alert.id);
+                    showNotification(alert, distance);
+                    
+                    const type = ALERT_TYPES[alert.type];
+                    speak(`${type.label} a ${Math.round(distance)} metros adelante`);
+                    
+                    if (navigator.vibrate) {
+                        navigator.vibrate([200, 100, 200]);
+                    }
+                }
+
+                // Preguntar cuando esté muy cerca (100 metros) y si tiene comandos de voz activos
+                if (distance <= 100 && distance > 20 && listeningForCommand && !confirmedAlertsInSession.has(alert.id)) {
+                    askAboutAlert(alert, distance);
+                }
+
+                // Limpiar de notificados si se aleja
+                if (distance > NOTIFICATION_DISTANCE * 1.5) {
+                    notifiedAlerts.delete(alert.id);
+                }
+                
+                // Limpiar de confirmados si se aleja mucho (ya pasó)
+                if (distance > 500) {
+                    confirmedAlertsInSession.delete(alert.id);
+                }
+            });
+        }
+
+        function showNotification(alert, distance) {
+            const type = ALERT_TYPES[alert.type];
+            const notifId = `notif-${Date.now()}`;
+            const notif = document.createElement('div');
+            notif.id = notifId;
+            notif.className = 'bg-red-500 text-white px-4 py-3 rounded-lg shadow-lg flex items-center gap-2';
+            notif.innerHTML = `
+                <span class="text-2xl">🔔</span>
+                <span class="flex-1 font-semibold">${type.emoji} ${type.label} a ${Math.round(distance)}m</span>
+                <button onclick="document.getElementById('${notifId}').remove()" class="text-white text-xl">✕</button>
+            `;
+            document.getElementById('notifications').appendChild(notif);
+
+            setTimeout(() => {
+                const el = document.getElementById(notifId);
+                if (el) el.remove();
+            }, 5000);
+        }
+
+        async function addAlert(type) {
+            const location = addAlertLocation || userLocation;
+            
+            if (!location) {
+                alert('No se pudo obtener la ubicación');
+                return;
+            }
+
+            if (!alertsRef) {
+                alert('Error: No hay conexión con Firebase. Revisa tu configuración de firebaseConfig');
+                return;
+            }
+
+            const comment = document.getElementById('alert-comment').value.trim();
+
+            const newAlert = {
+                type,
+                lat: location.lat,
+                lng: location.lng,
+                timestamp: Date.now(),
+                confirmations: 1,
+                comment: comment || null
+            };
+
+            try {
+                await alertsRef.push(newAlert);
+                closeMenu();
+                document.getElementById('alert-comment').value = '';
+                
+                // Limpiar marcador temporal
+                if (window.tempMarker) {
+                    map.removeLayer(window.tempMarker);
+                    window.tempMarker = null;
+                }
+                
+                addAlertLocation = null;
+                tapToAddMode = false;
+                document.getElementById('tap-on-map').classList.remove('bg-purple-700');
+                document.getElementById('tap-on-map').classList.add('bg-purple-500');
+                
+                if (navigator.vibrate) {
+                    navigator.vibrate(50);
+                }
+                
+                speak('Alerta creada correctamente');
+            } catch (error) {
+                console.error('Error guardando alerta:', error);
+                alert('Error al guardar la alerta. Verifica tu configuración de Firebase.');
+            }
+        }
+
+        window.confirmAlert = async function(alertId) {
+            const alert = alerts[alertId];
+            if (!alert || !alertsRef) return;
+
+            try {
+                await alertsRef.child(alertId).update({
+                    confirmations: alert.confirmations + 1,
+                    timestamp: Date.now()
+                });
+            } catch (error) {
+                console.error('Error confirmando alerta:', error);
+            }
+        };
+
+        window.removeAlert = async function(alertId) {
+            if (!alertsRef) return;
+
+            try {
+                await alertsRef.child(alertId).remove();
+            } catch (error) {
+                console.error('Error eliminando alerta:', error);
+            }
+        };
+
+        window.showAlternativeRoute = function(alertLat, alertLng) {
+            if (!userLocation) {
+                alert('No se pudo obtener tu ubicación');
+                return;
+            }
+
+            // Calcular punto de destino más allá de la alerta
+            const bearing = calculateBearing(userLocation.lat, userLocation.lng, alertLat, alertLng);
+            const distance = calculateDistance(userLocation.lat, userLocation.lng, alertLat, alertLng);
+            
+            // Punto 2km más adelante
+            const destLat = alertLat + (2000 / 111000) * Math.cos(bearing * Math.PI / 180);
+            const destLng = alertLng + (2000 / 111000) * Math.sin(bearing * Math.PI / 180);
+
+            if (routeControl) {
+                map.removeControl(routeControl);
+            }
+
+            routeControl = L.Routing.control({
+                waypoints: [
+                    L.latLng(userLocation.lat, userLocation.lng),
+                    L.latLng(destLat, destLng)
+                ],
+                routeWhileDragging: false,
+                show: false,
+                addWaypoints: false,
+                lineOptions: {
+                    styles: [{color: '#6FA1EC', weight: 4}]
+                }
+            }).addTo(map);
+
+            speak('Ruta alternativa calculada');
+        };
+
+        function startLocationTracking() {
+            if ("geolocation" in navigator) {
+                navigator.geolocation.watchPosition(
+                    (position) => {
+                        const newLocation = {
+                            lat: position.coords.latitude,
+                            lng: position.coords.longitude
+                        };
+
+                        if (previousLocation) {
+                            const distance = calculateDistance(
+                                previousLocation.lat, previousLocation.lng,
+                                newLocation.lat, newLocation.lng
+                            );
+
+                            if (distance > 10) {
+                                userHeading = calculateBearing(
+                                    previousLocation.lat, previousLocation.lng,
+                                    newLocation.lat, newLocation.lng
+                                );
+                                console.log('Dirección de viaje:', userHeading.toFixed(0) + '°');
+                            }
+                        }
+
+                        previousLocation = userLocation;
+                        userLocation = newLocation;
+
+                        if (userMarker) {
+                            userMarker.setLatLng([userLocation.lat, userLocation.lng]);
+                            
+                            if (userHeading !== null) {
+                                const icon = L.divIcon({
+                                    html: `<div class="user-marker pulse" style="transform: rotate(${userHeading}deg);">
+                                             <div style="width: 0; height: 0; border-left: 8px solid transparent; border-right: 8px solid transparent; border-bottom: 16px solid #3b82f6; position: absolute; top: -8px; left: 0;"></div>
+                                           </div>`,
+                                    className: '',
+                                    iconSize: [16, 16],
+                                    iconAnchor: [8, 8]
+                                });
+                                userMarker.setIcon(icon);
+                                
+                                const directions = ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'];
+                                const dirIndex = Math.round(userHeading / 45) % 8;
+                                document.getElementById('direction-indicator').textContent = `🧭 ${directions[dirIndex]}`;
+                            }
+                        } else {
+                            const icon = L.divIcon({
+                                html: '<div class="user-marker pulse"></div>',
+                                className: '',
+                                iconSize: [16, 16],
+                                iconAnchor: [8, 8]
+                            });
+                            userMarker = L.marker([userLocation.lat, userLocation.lng], { icon }).addTo(map);
+                        }
+
+                        // Solo centrar mapa si no estamos en modo de marcar en el mapa
+                        if (!tapToAddMode && !addAlertLocation) {
+                            map.setView([userLocation.lat, userLocation.lng], map.getZoom());
+                        }
+                        
+                        checkNearbyAlerts();
+                        updateAlertsList();
+                    },
+                    (error) => console.error("Error obteniendo ubicación:", error),
+                    { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
+                );
+            }
+        }
+
+        function openMenu() {
+            document.getElementById('add-menu').classList.remove('hidden');
+            document.getElementById('add-alert-btn').classList.add('hidden');
+        }
+
+        function closeMenu() {
+            document.getElementById('add-menu').classList.add('hidden');
+            document.getElementById('add-alert-btn').classList.remove('hidden');
+            
+            // NO resetear addAlertLocation ni tempMarker aquí
+            // Solo se resetean después de crear la alerta
+        }
+
+        // Event listeners
+        document.getElementById('add-alert-btn').addEventListener('click', openMenu);
+        document.getElementById('close-menu-btn').addEventListener('click', closeMenu);
+        
+        document.querySelectorAll('.alert-type-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                addAlert(btn.dataset.type);
+            });
+        });
+
+        document.getElementById('use-my-location').addEventListener('click', () => {
+            // Limpiar marcador temporal si existe
+            if (window.tempMarker) {
+                map.removeLayer(window.tempMarker);
+                window.tempMarker = null;
+            }
+            
+            addAlertLocation = null;
+            tapToAddMode = false;
+            document.getElementById('tap-on-map').classList.remove('bg-purple-700');
+            document.getElementById('tap-on-map').classList.add('bg-purple-500');
+            document.getElementById('use-my-location').classList.add('bg-blue-700');
+            setTimeout(() => {
+                document.getElementById('use-my-location').classList.remove('bg-blue-700');
+            }, 500);
+        });
+
+        document.getElementById('tap-on-map').addEventListener('click', () => {
+            if (tapToAddMode) {
+                // Si ya estaba activo, desactivar
+                tapToAddMode = false;
+                document.getElementById('tap-on-map').classList.remove('bg-purple-700');
+                document.getElementById('tap-on-map').classList.add('bg-purple-500');
+                if (window.tempMarker) {
+                    map.removeLayer(window.tempMarker);
+                    window.tempMarker = null;
+                }
+                addAlertLocation = null;
+                return;
+            }
+            
+            tapToAddMode = true;
+            closeMenu();
+            document.getElementById('tap-on-map').classList.add('bg-purple-700');
+            document.getElementById('tap-on-map').classList.remove('bg-purple-500');
+            
+            // Mostrar instrucciones más claras
+            const instruction = document.createElement('div');
+            instruction.id = 'map-instruction';
+            instruction.className = 'fixed top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 z-[9999] bg-blue-600 text-white px-6 py-4 rounded-2xl shadow-2xl text-center font-bold text-lg';
+            instruction.innerHTML = '👆 Toca el mapa donde está la alerta<br><span class="text-sm font-normal">Luego selecciona el tipo</span>';
+            document.body.appendChild(instruction);
+            
+            speak('Toca el mapa donde está la alerta');
+            
+            setTimeout(() => {
+                const el = document.getElementById('map-instruction');
+                if (el) el.remove();
+            }, 3000);
+        });
+
+        // Toggle voz
+        document.getElementById('voice-toggle').addEventListener('click', () => {
+            voiceEnabled = !voiceEnabled;
+            document.getElementById('voice-toggle').textContent = voiceEnabled ? '🔊' : '🔇';
+            speak(voiceEnabled ? 'Alertas por voz activadas' : 'Alertas por voz desactivadas');
+        });
+
+        // Toggle comandos de voz
+        document.getElementById('voice-command-toggle').addEventListener('click', () => {
+            console.log('=== CLICK EN BOTÓN MICRÓFONO ===');
+            console.log('Estado actual - listeningForCommand:', listeningForCommand);
+            
+            if (listeningForCommand) {
+                console.log('Desactivando comandos de voz...');
+                stopVoiceCommands();
+            } else {
+                console.log('Activando comandos de voz...');
+                startVoiceCommands();
+                document.getElementById('voice-command-toggle').textContent = '🔴';
+            }
+        });
+
+        // Detectar cuando la pantalla se bloquea/desbloquea
+        document.addEventListener('visibilitychange', function() {
+            console.log('=== VISIBILITY CHANGE ===');
+            console.log('Hidden:', document.hidden);
+            console.log('listeningForCommand:', listeningForCommand);
+            
+            if (document.hidden) {
+                // Pantalla bloqueada - DETENER COMPLETAMENTE
+                console.log('Pantalla bloqueada - Deteniendo reconocimiento');
+                if (voiceRecognition) {
+                    try {
+                        voiceRecognition.abort();
+                        voiceRecognition.stop();
+                    } catch (e) {
+                        console.log('Error al detener:', e);
+                    }
+                }
+                // NO cambiar listeningForCommand - mantener el estado
+            } else {
+                // Pantalla desbloqueada
+                console.log('Pantalla desbloqueada');
+                
+                // Solo reiniciar si el usuario tenía comandos activos
+                if (listeningForCommand) {
+                    console.log('Intentando reiniciar reconocimiento...');
+                    
+                    // Reiniciar después de un delay
+                    setTimeout(() => {
+                        if (listeningForCommand && voiceRecognition) {
+                            try {
+                                voiceRecognition.start();
+                                console.log('✅ Reconocimiento reiniciado exitosamente');
+                            } catch (e) {
+                                console.error('❌ Error al reiniciar:', e);
+                                
+                                // Si falla, intentar recrear el reconocimiento
+                                if (e.message && e.message.includes('already started')) {
+                                    console.log('Ya estaba iniciado, ignorando error');
+                                } else {
+                                    console.log('Intentando forzar reinicio completo...');
+                                    try {
+                                        voiceRecognition.stop();
+                                    } catch (e2) {}
+                                    
+                                    setTimeout(() => {
+                                        try {
+                                            voiceRecognition.start();
+                                            console.log('✅ Reinicio forzado exitoso');
+                                        } catch (e3) {
+                                            console.error('❌ Reinicio forzado falló:', e3);
+                                            // Último recurso: desactivar y que el usuario reactive
+                                            listeningForCommand = false;
+                                            document.getElementById('voice-command-toggle').textContent = '🎤';
+                                            document.getElementById('voice-command-indicator').classList.add('hidden');
+                                            alert('Los comandos de voz se desactivaron. Toca 🎤 para reactivar.');
+                                        }
+                                    }, 1000);
+                                }
+                            }
+                        }
+                    }, 1000);
+                }
+            }
+        });
+
+        // Prevenir que la pantalla se apague cuando comandos están activos
+        let wakeLock = null;
+        
+        async function requestWakeLock() {
+            if ('wakeLock' in navigator) {
+                try {
+                    wakeLock = await navigator.wakeLock.request('screen');
+                    console.log('Wake Lock activado');
+                    
+                    wakeLock.addEventListener('release', () => {
+                        console.log('Wake Lock liberado');
+                    });
+                } catch (err) {
+                    console.error('Error activando Wake Lock:', err);
+                }
+            }
+        }
+
+        function releaseWakeLock() {
+            if (wakeLock) {
+                wakeLock.release();
+                wakeLock = null;
+                console.log('Wake Lock desactivado');
+            }
+        }
+
+        // Toggle modo nocturno
+        document.getElementById('dark-mode-toggle').addEventListener('click', () => {
+            darkMode = !darkMode;
+            document.body.classList.toggle('dark-mode');
+            document.getElementById('dark-mode-toggle').textContent = darkMode ? '☀️' : '🌙';
+        });
+
+        // Filtros
+        document.querySelectorAll('.filter-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const type = btn.dataset.type;
+                
+                if (type === 'all') {
+                    activeFilters = ['all'];
+                    document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+                    btn.classList.add('active');
+                } else {
+                    const allBtn = document.querySelector('.filter-btn[data-type="all"]');
+                    allBtn.classList.remove('active');
+                    activeFilters = activeFilters.filter(f => f !== 'all');
+                    
+                    if (activeFilters.includes(type)) {
+                        activeFilters = activeFilters.filter(f => f !== type);
+                        btn.classList.remove('active');
+                    } else {
+                        activeFilters.push(type);
+                        btn.classList.add('active');
+                    }
+                    
+                    if (activeFilters.length === 0) {
+                        activeFilters = ['all'];
+                        allBtn.classList.add('active');
+                    }
+                }
+                
+                updateAllMarkers();
+                updateAlertCounter();
+                updateAlertsList();
+            });
+        });
+
+        document.getElementById('close-route-modal').addEventListener('click', () => {
+            document.getElementById('route-modal').classList.add('hidden');
+        });
+
+        document.getElementById('plan-route-btn').addEventListener('click', () => {
+            document.getElementById('route-modal').classList.remove('hidden');
+            document.getElementById('route-summary').classList.add('hidden');
+            document.getElementById('alternative-routes').classList.add('hidden');
+            document.getElementById('alternative-routes').innerHTML = '';
+            if (userLocation) {
+                document.getElementById('route-from').placeholder = `Lat: ${userLocation.lat.toFixed(4)}, Lng: ${userLocation.lng.toFixed(4)}`;
+            }
+        });
+
+        document.getElementById('use-current-location').addEventListener('click', () => {
+            if (userLocation) {
+                document.getElementById('route-from').value = '';
+                document.getElementById('route-from').placeholder = `✓ Usando tu ubicación actual`;
+                document.getElementById('use-current-location').classList.add('bg-green-600');
+                setTimeout(() => {
+                    document.getElementById('use-current-location').classList.remove('bg-green-600');
+                }, 500);
+            } else {
+                alert('No se pudo obtener tu ubicación actual');
+            }
+        });
+
+        document.getElementById('calculate-route-btn').addEventListener('click', async () => {
+            const fromInput = document.getElementById('route-from').value.trim();
+            const toInput = document.getElementById('route-to').value.trim();
+            
+            if (!toInput) {
+                alert('Por favor ingresa una dirección de destino');
+                return;
+            }
+
+            let fromLocation;
+            
+            if (!fromInput) {
+                if (!userLocation) {
+                    alert('No se pudo obtener tu ubicación actual');
+                    return;
+                }
+                fromLocation = userLocation;
+            } else {
+                // Si tiene coordenadas guardadas del autocompletado, usarlas
+                const fromInputElement = document.getElementById('route-from');
+                if (fromInputElement.dataset.lat && fromInputElement.dataset.lng) {
+                    fromLocation = {
+                        lat: parseFloat(fromInputElement.dataset.lat),
+                        lng: parseFloat(fromInputElement.dataset.lng)
+                    };
+                } else {
+                    fromLocation = await geocodeAddress(fromInput);
+                    if (!fromLocation) {
+                        alert('No se pudo encontrar la dirección de origen');
+                        return;
+                    }
+                }
+            }
+
+            document.getElementById('route-summary').classList.add('hidden');
+            document.getElementById('alternative-routes').classList.add('hidden');
+            document.getElementById('alternative-routes').innerHTML = '';
+            
+            const btn = document.getElementById('calculate-route-btn');
+            btn.textContent = 'Calculando...';
+            btn.disabled = true;
+            
+            try {
+                // Si tiene coordenadas del autocompletado, usarlas
+                const toInputElement = document.getElementById('route-to');
+                let toLocation;
+                if (toInputElement.dataset.lat && toInputElement.dataset.lng) {
+                    toLocation = {
+                        lat: parseFloat(toInputElement.dataset.lat),
+                        lng: parseFloat(toInputElement.dataset.lng),
+                        display_name: toInputElement.value
+                    };
+                    await calculateRouteWithLocation(fromLocation, toLocation);
+                } else {
+                    await calculateRoute(fromLocation, toInput);
+                }
+                speak('Ruta calculada. Revisa el resumen de alertas');
+            } catch (error) {
+                console.error('Error calculando ruta:', error);
+                alert('Error al calcular la ruta');
+            } finally {
+                btn.textContent = 'Calcular ruta';
+                btn.disabled = false;
+            }
+        });
+
+        async function calculateRouteWithLocation(fromLocation, toLocation) {
+            clearRoutes();
+
+            const mainRoute = L.Routing.control({
+                waypoints: [
+                    L.latLng(fromLocation.lat, fromLocation.lng),
+                    L.latLng(toLocation.lat, toLocation.lng)
+                ],
+                routeWhileDragging: false,
+                show: false,
+                addWaypoints: false,
+                lineOptions: {
+                    styles: [{color: '#3B82F6', weight: 6, opacity: 0.8}]
+                },
+                createMarker: function() { return null; }
+            });
+
+            mainRoute.on('routesfound', function(e) {
+                const route = e.routes[0];
+                const routeCoords = route.coordinates.map(c => ({lat: c.lat, lng: c.lng}));
+                const alertsInRoute = getAlertsInRoute(routeCoords);
+                
+                currentRoutes.push({
+                    layer: mainRoute,
+                    alerts: alertsInRoute,
+                    distance: route.summary.totalDistance,
+                    time: route.summary.totalTime,
+                    isMain: true
+                });
+
+                displayRouteSummary(route, alertsInRoute, toLocation.display_name);
+                
+                if (alertsInRoute.length > 0) {
+                    calculateAlternativeRoutes(fromLocation, toLocation, routeCoords);
+                }
+            });
+
+            mainRoute.addTo(map);
+            routeControl = mainRoute;
+        }
+
+        // Event listeners para autocompletado
+        document.getElementById('route-from').addEventListener('input', function(e) {
+            clearTimeout(searchTimeout);
+            const query = e.target.value.trim();
+            
+            if (query.length < 3) {
+                document.getElementById('from-suggestions').classList.add('hidden');
+                return;
+            }
+            
+            searchTimeout = setTimeout(() => {
+                searchAddress(query, 'from-suggestions');
+            }, 300);
+        });
+
+        document.getElementById('route-to').addEventListener('input', function(e) {
+            clearTimeout(searchTimeout);
+            const query = e.target.value.trim();
+            
+            if (query.length < 3) {
+                document.getElementById('to-suggestions').classList.add('hidden');
+                return;
+            }
+            
+            searchTimeout = setTimeout(() => {
+                searchAddress(query, 'to-suggestions');
+            }, 300);
+        });
+
+        // Cerrar sugerencias al hacer click fuera
+        document.addEventListener('click', function(e) {
+            if (!e.target.closest('#route-from') && !e.target.closest('#from-suggestions')) {
+                document.getElementById('from-suggestions').classList.add('hidden');
+            }
+            if (!e.target.closest('#route-to') && !e.target.closest('#to-suggestions')) {
+                document.getElementById('to-suggestions').classList.add('hidden');
+            }
+        });
+
+        // Inicializar
+        initMap();
+        initVoiceRecognition();
+        listenToAlerts();
+        startLocationTracking();
+        
+        // NO registrar Service Worker por ahora (causa problemas de caché)
+        // if ('serviceWorker' in navigator) {
+        //     navigator.serviceWorker.register('/sw.js');
+        // }
+        
+        setTimeout(() => {
+            document.getElementById('loading').style.display = 'none';
+        }, 2000);
+
+        // Limpiar alertas viejas (más de 1 hora sin actualizar)
+        setInterval(() => {
+            if (!alertsRef) return;
+            const oneHourAgo = Date.now() - (60 * 60 * 1000);
+            Object.entries(alerts).forEach(([id, alert]) => {
+                if (alert.timestamp < oneHourAgo) {
+                    console.log('Eliminando alerta expirada:', id);
+                    alertsRef.child(id).remove();
+                }
+            });
+        }, 60000);
+
+        // Estilos para filtros
+        const style = document.createElement('style');
+        style.textContent = `
+            .filter-btn {
+                background: rgba(255, 255, 255, 0.2);
+                color: white;
+                padding: 4px 12px;
+                border-radius: 12px;
+                font-size: 14px;
+                font-weight: 600;
+                transition: all 0.3s;
+            }
+            .filter-btn.active {
+                background: rgba(255, 255, 255, 0.9);
+                color: #1a1a1a;
+            }
+            .filter-btn:hover {
+                transform: scale(1.05);
+            }
+        `;
+        document.head.appendChild(style);
+    </script>
+</body>
+</html>
